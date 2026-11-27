@@ -2,6 +2,7 @@ const express = require('express')
 const Joi = require('joi')
 const { prisma } = require('../config')
 const validate = require('../middleware/validate')
+const { authenticate } = require('../middleware/auth')
 
 const router = express.Router()
 const idSchema = Joi.object({ id: Joi.number().integer().positive().required() })
@@ -17,7 +18,7 @@ const createPostSchema = Joi.object({
   title: Joi.string().trim().min(1).max(200).required(),
   content: Joi.string().allow(null, '').default(null),
   published: Joi.boolean().default(false),
-  authorId: Joi.number().integer().positive().required(),
+  authorId: Joi.number().integer().positive(),
   tags: tagsSchema
 })
 const updatePostSchema = Joi.object({
@@ -32,7 +33,7 @@ function connectOrCreateTags(tags) {
   return tags.map((name) => ({ where: { name }, create: { name } }))
 }
 
-router.get('/', validate(listPostsSchema, 'query'), async (req, res) => {
+router.get('/', authenticate, validate(listPostsSchema, 'query'), async (req, res) => {
   const { search, published, authorId, page, limit } = req.query
   const where = {}
 
@@ -45,7 +46,7 @@ router.get('/', validate(listPostsSchema, 'query'), async (req, res) => {
   const [data, total] = await prisma.$transaction([
     prisma.post.findMany({
       where,
-      include: { author: true, tags: true },
+      include: { author: { select: { id: true, email: true, name: true, role: true, createdAt: true } }, tags: true },
       skip: (page - 1) * limit,
       take: limit,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }]
@@ -59,28 +60,36 @@ router.get('/', validate(listPostsSchema, 'query'), async (req, res) => {
 router.get('/:id', validate(idSchema, 'params'), async (req, res) => {
   const post = await prisma.post.findUnique({
     where: { id: req.params.id },
-    include: { author: true, tags: true }
+    include: { author: { select: { id: true, email: true, name: true, role: true, createdAt: true } }, tags: true }
   })
 
   if (!post) return res.status(404).json({ error: 'Post not found' })
   res.json(post)
 })
 
-router.post('/', validate(createPostSchema), async (req, res) => {
+router.post('/', authenticate, validate(createPostSchema), async (req, res) => {
   const { tags, ...postData } = req.body
+  postData.authorId = Number(req.user.sub)
+  if (req.user.role !== 'USER' && req.body.authorId) postData.authorId = req.body.authorId
   const post = await prisma.post.create({
     data: {
       ...postData,
       tags: { connectOrCreate: connectOrCreateTags(tags) }
     },
-    include: { author: true, tags: true }
+    include: { author: { select: { id: true, email: true, name: true, role: true, createdAt: true } }, tags: true }
   })
 
   res.status(201).json(post)
 })
 
-router.patch('/:id', validate(idSchema, 'params'), validate(updatePostSchema), async (req, res) => {
+router.patch('/:id', authenticate, validate(idSchema, 'params'), validate(updatePostSchema), async (req, res) => {
+  const existing = await prisma.post.findUnique({ where: { id: req.params.id } })
+  if (!existing) return res.status(404).json({ error: 'Post not found' })
+  if (req.user.role === 'USER' && existing.authorId !== Number(req.user.sub)) {
+    return res.status(403).json({ error: 'Forbidden' })
+  }
   const { tags, ...postData } = req.body
+  if (req.user.role === 'USER') delete postData.authorId
   const data = { ...postData }
 
   if (tags !== undefined) {
@@ -99,7 +108,12 @@ router.patch('/:id', validate(idSchema, 'params'), validate(updatePostSchema), a
   res.json(post)
 })
 
-router.delete('/:id', validate(idSchema, 'params'), async (req, res) => {
+router.delete('/:id', authenticate, validate(idSchema, 'params'), async (req, res) => {
+  const existing = await prisma.post.findUnique({ where: { id: req.params.id } })
+  if (!existing) return res.status(404).json({ error: 'Post not found' })
+  if (req.user.role === 'USER' && existing.authorId !== Number(req.user.sub)) {
+    return res.status(403).json({ error: 'Forbidden' })
+  }
   await prisma.post.delete({ where: { id: req.params.id } })
   res.status(204).send()
 })

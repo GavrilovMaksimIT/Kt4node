@@ -3,6 +3,7 @@ const dotenv = require('dotenv')
 const { PrismaClient } = require('@prisma/client')
 
 dotenv.config({ path: path.resolve(__dirname, '../../.env'), quiet: true })
+process.env.DATABASE_URL = process.env.DATABASE_URL || 'file:./dev.db'
 
 const port = Number.parseInt(process.env.PORT || '3000', 10)
 
@@ -14,8 +15,13 @@ const prisma = new PrismaClient({
   log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error']
 })
 
+const jwtAccessSecret = process.env.JWT_ACCESS_SECRET || 'development-access-secret'
+const jwtRefreshSecret = process.env.JWT_REFRESH_SECRET || 'development-refresh-secret'
+
 module.exports = {
   env: process.env.NODE_ENV || 'development',
   port,
-  prisma
+  prisma,
+  jwtAccessSecret,
+  jwtRefreshSecret
 }
