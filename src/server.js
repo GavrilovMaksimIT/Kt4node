@@ -1,7 +1,15 @@
 const app = require('./app')
 const { port, prisma } = require('./config')
+const { createServer } = require('node:http')
+const { Server } = require('socket.io')
+const { setupChat } = require('./socket')
 
-const server = app.listen(port, () => {
+const server = createServer(app)
+const io = new Server(server)
+
+setupChat(io)
+
+server.listen(port, () => {
   console.log(`API is running at http://localhost:${port}`)
 })
 
